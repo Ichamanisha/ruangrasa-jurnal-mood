@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/mood_entry.dart';
 import '../theme/app_theme.dart';
 import 'journal_form_screen.dart';
@@ -13,11 +14,13 @@ class DetailResult {
 class JournalDetailScreen extends StatelessWidget {
   final MoodEntry entry;
   final List<MoodEntry> existingEntries;
+  final VoidCallback? onJumpToCalmSpace;
 
   const JournalDetailScreen({
     super.key,
     required this.entry,
     required this.existingEntries,
+    this.onJumpToCalmSpace,
   });
 
   Future<void> _handleEdit(BuildContext context) async {
@@ -64,9 +67,27 @@ class JournalDetailScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _copySummary(BuildContext context) async {
+    final visual = AppTheme.visualFor(entry.mood);
+    final buffer = StringBuffer()
+      ..writeln(
+        '${visual.emoji} ${visual.label} (${entry.intensity}/5) — ${AppTheme.formatIndonesianDate(entry.normalizedDate)}',
+      )
+      ..writeln(entry.note);
+    if (entry.gratitude.isNotEmpty) {
+      buffer.writeln('Syukur: ${entry.gratitude}');
+    }
+    await Clipboard.setData(ClipboardData(text: buffer.toString().trim()));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Ringkasan jurnal disalin ke clipboard.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final visual = AppTheme.visualFor(entry.mood);
+    final needsComfort = entry.mood == 'Sedih' || entry.mood == 'Marah';
 
     return Scaffold(
       appBar: AppBar(
@@ -75,6 +96,11 @@ class JournalDetailScreen extends StatelessWidget {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Salin Ringkasan',
+            icon: const Icon(Icons.copy_rounded),
+            onPressed: () => _copySummary(context),
+          ),
           IconButton(
             tooltip: 'Ubah',
             icon: const Icon(Icons.edit_outlined),
@@ -104,18 +130,32 @@ class JournalDetailScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        visual.label,
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: visual.accentColor,
-                        ),
+                      Row(
+                        children: [
+                          Text(
+                            visual.label,
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: visual.accentColor,
+                            ),
+                          ),
+                          if (entry.isFavorite) ...[
+                            const SizedBox(width: 8),
+                            const Icon(
+                              Icons.star_rounded,
+                              color: Color(0xFFF59E0B),
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        AppTheme.formatIndonesianDate(entry.normalizedDate),
-                        style: const TextStyle(color: Color(0xFF374151)),
+                        '${AppTheme.formatIndonesianDate(entry.normalizedDate)} · Intensitas ${entry.intensity}/5 (${AppTheme.intensityLabel(entry.intensity)})',
+                        style: const TextStyle(
+                          color: Color(0xFF374151),
+                          fontSize: 12.5,
+                        ),
                       ),
                     ],
                   ),
@@ -123,7 +163,22 @@ class JournalDetailScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          if (entry.tags.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: entry.tags
+                  .map(
+                    (t) => Chip(
+                      label: Text('#$t'),
+                      backgroundColor: Colors.white,
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -140,6 +195,66 @@ class JournalDetailScreen extends StatelessWidget {
               ),
             ),
           ),
+          if (entry.gratitude.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFA7F3D0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Hal yang Disyukuri',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF047857),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    entry.gratitude,
+                    style: const TextStyle(height: 1.5, fontSize: 14),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (needsComfort && onJumpToCalmSpace != null) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEEF2FF),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Butuh Jeda Tenang?',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Coba latihan pernapasan 4-7-8 atau afirmasi singkat di Ruang Tenang.',
+                    style: TextStyle(fontSize: 13, color: Color(0xFF374151)),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.tonal(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      onJumpToCalmSpace!();
+                    },
+                    child: const Text('Buka Ruang Tenang'),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
