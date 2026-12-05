@@ -1,3 +1,5 @@
+import '../theme/app_theme.dart';
+
 class MoodEntry {
   final String id;
   final DateTime date;
@@ -28,6 +30,12 @@ class MoodEntry {
     return '${d.year}-$mm-$dd';
   }
 
+  String get intensityDescription =>
+      AppTheme.intensityLabel(intensity, mood: mood);
+
+  String get moodSummaryLabel =>
+      AppTheme.formatMoodIntensity(mood, intensity);
+
   MoodEntry copyWith({
     String? id,
     DateTime? date,
@@ -53,7 +61,7 @@ class MoodEntry {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
-      'date': normalizedDate.toIso8601String(),
+      'date': date.toIso8601String(),
       'mood': mood,
       'note': note,
       'intensity': intensity,

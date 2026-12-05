@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'models/mood_entry.dart';
 import 'screens/calm_space_screen.dart';
@@ -20,7 +21,7 @@ class RuangRasaApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Jurnal Mood Harian',
+      title: 'RuangRasa',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       home: const RuangRasaHomeShell(),
@@ -58,10 +59,18 @@ class _RuangRasaHomeShellState extends State<RuangRasaHomeShell> {
   }
 
   Future<void> _openCreateForm({DateTime? initialDate}) async {
-    final draft = initialDate != null
+    final now = DateTime.now();
+    final prefilled = initialDate != null
         ? MoodEntry(
             id: '',
-            date: initialDate,
+            date: DateTime(
+              initialDate.year,
+              initialDate.month,
+              initialDate.day,
+              now.hour,
+              now.minute,
+              now.second,
+            ),
             mood: 'Senang',
             note: '',
           )
@@ -72,16 +81,13 @@ class _RuangRasaHomeShellState extends State<RuangRasaHomeShell> {
       MaterialPageRoute(
         builder: (_) => JournalFormScreen(
           existingEntries: _entries,
-          initialEntry: draft == null ? null : null,
+          initialEntry: prefilled,
         ),
       ),
     );
 
     if (result != null) {
-      final finalEntry = initialDate != null
-          ? result.copyWith(date: initialDate)
-          : result;
-      await _storage.saveEntries([..._entries, finalEntry]);
+      await _storage.saveEntries([..._entries, result]);
       await _loadEntries();
     }
   }
@@ -119,6 +125,63 @@ class _RuangRasaHomeShellState extends State<RuangRasaHomeShell> {
     if (mounted) setState(() => _currentIndex = 0);
   }
 
+  Widget _buildGlassAddButton() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => _openCreateForm(),
+            borderRadius: BorderRadius.circular(20),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    AppTheme.sagePrimary.withValues(alpha: 0.72),
+                    const Color(0xFF42A883).withValues(alpha: 0.62),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.72),
+                  width: 1.4,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppTheme.sagePrimary.withValues(alpha: 0.25),
+                    blurRadius: 18,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.add_rounded, color: Colors.white, size: 22),
+                  SizedBox(width: 8),
+                  Text(
+                    'Tambah Mood',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
@@ -140,60 +203,59 @@ class _RuangRasaHomeShellState extends State<RuangRasaHomeShell> {
     ];
 
     return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: const [
-            Text(
-              'Jurnal Mood Harian',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
+      extendBody: true,
+      floatingActionButton: _currentIndex == 0 ? _buildGlassAddButton() : null,
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Color(0xFFEAF7F0),
+              Color(0xFFF7F9F6),
+              Color(0xFFF1ECFC),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: _isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : pages[_currentIndex],
+        ),
+      ),
+      bottomNavigationBar: GlassSurface(
+        padding: EdgeInsets.zero,
+        borderRadius: 0,
+        tintColor: Colors.white.withValues(alpha: 0.84),
+        child: NavigationBar(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          selectedIndex: _currentIndex,
+          onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.book_outlined),
+              selectedIcon: Icon(Icons.book_rounded),
+              label: 'Jurnal',
             ),
-            Text(
-              'RuangRasa',
-              style: TextStyle(
-                fontSize: 12,
-                color: Color(0xFF6B7280),
-                fontWeight: FontWeight.w500,
-              ),
+            NavigationDestination(
+              icon: Icon(Icons.calendar_month_outlined),
+              selectedIcon: Icon(Icons.calendar_month_rounded),
+              label: 'Kalender',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.insights_outlined),
+              selectedIcon: Icon(Icons.insights_rounded),
+              label: 'Statistik',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.spa_outlined),
+              selectedIcon: Icon(Icons.spa_rounded),
+              label: 'Ruang Tenang',
             ),
           ],
         ),
-      ),
-      floatingActionButton: _currentIndex < 2
-          ? FloatingActionButton.extended(
-              onPressed: () => _openCreateForm(),
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('Tulis Jurnal'),
-            )
-          : null,
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : pages[_currentIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.book_outlined),
-            selectedIcon: Icon(Icons.book_rounded),
-            label: 'Jurnal',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.calendar_month_outlined),
-            selectedIcon: Icon(Icons.calendar_month_rounded),
-            label: 'Kalender',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights_rounded),
-            label: 'Statistik',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.spa_outlined),
-            selectedIcon: Icon(Icons.spa_rounded),
-            label: 'Ruang Tenang',
-          ),
-        ],
       ),
     );
   }

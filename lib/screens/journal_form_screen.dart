@@ -1,8 +1,9 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../models/mood_entry.dart';
-import '../services/mood_storage.dart';
+import '../services/activity_storage.dart';
 import '../theme/app_theme.dart';
+import '../widgets/activity_crud_section.dart';
 
 class JournalFormScreen extends StatefulWidget {
   final List<MoodEntry> existingEntries;
@@ -20,7 +21,7 @@ class JournalFormScreen extends StatefulWidget {
 
 class _JournalFormScreenState extends State<JournalFormScreen> {
   final _formKey = GlobalKey<FormState>();
-  final MoodStorage _storage = MoodStorage();
+  final ActivityStorage _activityStorage = ActivityStorage();
   final Random _random = Random();
 
   late DateTime _selectedDate;
@@ -31,16 +32,17 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
   late final TextEditingController _intensityController;
   late final TextEditingController _noteController;
   late final TextEditingController _gratitudeController;
-  String? _dateErrorText;
+  List<String> _activities = List<String>.from(AppTheme.availableTags);
   String? _activePrompt;
 
-  bool get isEditing => widget.initialEntry != null;
+  bool get isEditing =>
+      widget.initialEntry != null && widget.initialEntry!.id.isNotEmpty;
 
   @override
   void initState() {
     super.initState();
-    final baseDate = widget.initialEntry?.normalizedDate ?? DateTime.now();
-    _selectedDate = DateTime(baseDate.year, baseDate.month, baseDate.day);
+    final baseDate = widget.initialEntry?.date ?? DateTime.now();
+    _selectedDate = baseDate;
     _selectedMood = widget.initialEntry?.mood ?? 'Senang';
     _intensity = widget.initialEntry?.intensity ?? 3;
     _selectedTags = List<String>.from(widget.initialEntry?.tags ?? []);
@@ -53,7 +55,54 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
     _gratitudeController = TextEditingController(
       text: widget.initialEntry?.gratitude ?? '',
     );
-    _validateDateDuplicate();
+    _loadActivities();
+  }
+
+  Future<void> _loadActivities() async {
+    final loaded = await _activityStorage.loadActivities();
+    if (!mounted) return;
+    setState(() {
+      final merged = <String>{...loaded, ..._selectedTags}.toList();
+      _activities = merged;
+    });
+  }
+
+  Future<void> _handleCreateActivity(String newName) async {
+    final updated = <String>{..._activities, newName}.toList();
+    await _activityStorage.saveActivities(updated);
+    if (!mounted) return;
+    setState(() {
+      _activities = updated;
+      if (!_selectedTags.contains(newName)) {
+        _selectedTags.add(newName);
+      }
+    });
+  }
+
+  Future<void> _handleUpdateActivity(String oldName, String newName) async {
+    final updated = _activities
+        .map((item) => item == oldName ? newName : item)
+        .toSet()
+        .toList();
+    await _activityStorage.saveActivities(updated);
+    if (!mounted) return;
+    setState(() {
+      _activities = updated;
+      _selectedTags = _selectedTags
+          .map((tag) => tag == oldName ? newName : tag)
+          .toSet()
+          .toList();
+    });
+  }
+
+  Future<void> _handleDeleteActivity(String targetName) async {
+    final updated = _activities.where((item) => item != targetName).toList();
+    await _activityStorage.saveActivities(updated);
+    if (!mounted) return;
+    setState(() {
+      _activities = updated;
+      _selectedTags.remove(targetName);
+    });
   }
 
   @override
@@ -64,19 +113,6 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
     super.dispose();
   }
 
-  void _validateDateDuplicate() {
-    final duplicate = _storage.isDuplicateDate(
-      widget.existingEntries,
-      _selectedDate,
-      ignoreId: widget.initialEntry?.id,
-    );
-    setState(() {
-      _dateErrorText = duplicate
-          ? 'Tanggal ini sudah punya jurnal. Satu tanggal hanya boleh punya satu jurnal.'
-          : null;
-    });
-  }
-
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
@@ -85,8 +121,17 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
       lastDate: DateTime(2100),
     );
     if (picked != null) {
-      _selectedDate = DateTime(picked.year, picked.month, picked.day);
-      _validateDateDuplicate();
+      final now = DateTime.now();
+      setState(() {
+        _selectedDate = DateTime(
+          picked.year,
+          picked.month,
+          picked.day,
+          now.hour,
+          now.minute,
+          now.second,
+        );
+      });
     }
   }
 
@@ -107,17 +152,29 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
   }
 
   void _saveForm() {
-    _validateDateDuplicate();
     final isValid = _formKey.currentState?.validate() ?? false;
-    if (!isValid || _dateErrorText != null) return;
+    if (!isValid) return;
 
     final parsedIntensity =
         int.tryParse(_intensityController.text.trim()) ?? _intensity;
 
+    final now = DateTime.now();
+    final entryDate = isEditing
+        ? widget.initialEntry!.date
+        : DateTime(
+            _selectedDate.year,
+            _selectedDate.month,
+            _selectedDate.day,
+            now.hour,
+            now.minute,
+            now.second,
+          );
+
     final entry = MoodEntry(
-      id: widget.initialEntry?.id ??
-          DateTime.now().microsecondsSinceEpoch.toString(),
-      date: _selectedDate,
+      id: isEditing
+          ? widget.initialEntry!.id
+          : DateTime.now().microsecondsSinceEpoch.toString(),
+      date: entryDate,
       mood: _selectedMood,
       note: _noteController.text.trim(),
       intensity: parsedIntensity.clamp(1, 5),
@@ -132,11 +189,22 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
   @override
   Widget build(BuildContext context) {
     final activeVisual = AppTheme.visualFor(_selectedMood);
+    final intensityText = AppTheme.intensityLabel(
+      _intensity,
+      mood: _selectedMood,
+    );
+    final sameDayCount = widget.existingEntries
+        .where(
+          (e) =>
+              e.dateKey ==
+              '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}',
+        )
+        .length;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          isEditing ? 'Ubah Jurnal' : 'Tambah Jurnal',
+          isEditing ? 'Ubah Jurnal' : 'Tambah Mood',
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
@@ -147,7 +215,7 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
               _isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
               color: _isFavorite
                   ? const Color(0xFFF59E0B)
-                  : const Color(0xFF6B7280),
+                  : AppTheme.inkSecondary,
             ),
           ),
         ],
@@ -171,12 +239,10 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
                   vertical: 14,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: Colors.white.withValues(alpha: 0.85),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: _dateErrorText != null
-                        ? const Color(0xFFDC2626)
-                        : const Color(0xFFD1D5DB),
+                    color: AppTheme.sagePrimary.withValues(alpha: 0.28),
                   ),
                 ),
                 child: Row(
@@ -188,14 +254,13 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
                 ),
               ),
             ),
-            if (_dateErrorText != null) ...[
-              const SizedBox(height: 8),
+            if (!isEditing && sameDayCount > 0) ...[
+              const SizedBox(height: 6),
               Text(
-                _dateErrorText!,
+                'Sudah ada $sameDayCount catatan mood di tanggal ini—kamu tetap bisa menambah mood lain.',
                 style: const TextStyle(
-                  color: Color(0xFFDC2626),
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
+                  fontSize: 12,
+                  color: AppTheme.inkSecondary,
                 ),
               ),
             ],
@@ -221,12 +286,14 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
-                      color: selected ? visual.softBgColor : Colors.white,
+                      color: selected
+                          ? visual.softBgColor
+                          : Colors.white.withValues(alpha: 0.85),
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
                         color: selected
                             ? visual.accentColor
-                            : const Color(0xFFE5E7EB),
+                            : AppTheme.sagePrimary.withValues(alpha: 0.2),
                         width: selected ? 2 : 1,
                       ),
                     ),
@@ -243,7 +310,7 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
                             fontWeight: FontWeight.w700,
                             color: selected
                                 ? visual.accentColor
-                                : const Color(0xFF1F2937),
+                                : AppTheme.inkPrimary,
                           ),
                         ),
                       ],
@@ -257,11 +324,11 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text(
-                  'Intensitas Mood (1 - 5)',
+                  'Tingkat Rasa Mood',
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                 ),
                 Text(
-                  AppTheme.intensityLabel(_intensity),
+                  intensityText,
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 13,
@@ -274,9 +341,11 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: Colors.white.withValues(alpha: 0.85),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFE5E7EB)),
+                border: Border.all(
+                  color: AppTheme.sagePrimary.withValues(alpha: 0.22),
+                ),
               ),
               child: Column(
                 children: [
@@ -286,14 +355,14 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
                     max: 5,
                     divisions: 4,
                     activeColor: activeVisual.accentColor,
-                    label: '$_intensity',
+                    label: intensityText,
                     onChanged: (val) => _updateIntensity(val.round()),
                   ),
                   TextFormField(
                     controller: _intensityController,
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
-                      labelText: 'Skor Angka (1 sampai 5)',
+                      labelText: 'Tingkat (1 - 5 · $intensityText)',
                       isDense: true,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -308,7 +377,7 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
                     validator: (value) {
                       final trimmed = value?.trim() ?? '';
                       if (trimmed.isEmpty) {
-                        return 'Skor intensitas wajib diisi (1 - 5).';
+                        return 'Tingkat rasa wajib diisi (1 - 5).';
                       }
                       final num = int.tryParse(trimmed);
                       if (num == null || num < 1 || num > 5) {
@@ -321,45 +390,30 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            const Text(
-              'Aktivitas & Konteks Hari Ini',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: AppTheme.availableTags.map((tag) {
-                final selected = _selectedTags.contains(tag);
-                return FilterChip(
-                  label: Text(tag),
-                  selected: selected,
-                  selectedColor: activeVisual.softBgColor,
-                  checkmarkColor: activeVisual.accentColor,
-                  labelStyle: TextStyle(
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected
-                        ? activeVisual.accentColor
-                        : const Color(0xFF374151),
-                  ),
-                  onSelected: (checked) {
-                    setState(() {
-                      if (checked) {
-                        _selectedTags.add(tag);
-                      } else {
-                        _selectedTags.remove(tag);
-                      }
-                    });
-                  },
-                );
-              }).toList(),
+            ActivityCrudSection(
+              activities: _activities,
+              selectedActivities: _selectedTags,
+              accentColor: activeVisual.accentColor,
+              softBgColor: activeVisual.softBgColor,
+              onToggleSelect: (tag) {
+                setState(() {
+                  if (_selectedTags.contains(tag)) {
+                    _selectedTags.remove(tag);
+                  } else {
+                    _selectedTags.add(tag);
+                  }
+                });
+              },
+              onCreate: _handleCreateActivity,
+              onUpdate: _handleUpdateActivity,
+              onDelete: _handleDeleteActivity,
             ),
             const SizedBox(height: 20),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text(
-                  'Cerita Singkat / Catatan',
+                  'Curhatan / Cerita Singkat',
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                 ),
                 TextButton.icon(
@@ -415,19 +469,19 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
               controller: _noteController,
               maxLines: 5,
               decoration: InputDecoration(
-                hintText: 'Tulis ceritamu hari ini...',
+                hintText: 'Tulis curhatan spesifik untuk mood ini...',
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: Colors.white.withValues(alpha: 0.85),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
                 ),
               ),
               validator: (value) {
                 if (value == null || value.trim().isEmpty) {
-                  return 'Catatan tidak boleh kosong.';
+                  return 'Curhatan tidak boleh kosong.';
                 }
                 if (value.trim().length < 3) {
-                  return 'Catatan minimal 3 karakter.';
+                  return 'Curhatan minimal 3 karakter.';
                 }
                 return null;
               },
@@ -444,7 +498,7 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
               decoration: InputDecoration(
                 hintText: 'Contoh: masih sempat istirahat dan ngobrol santai...',
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: Colors.white.withValues(alpha: 0.85),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
                 ),
@@ -459,7 +513,7 @@ class _JournalFormScreenState extends State<JournalFormScreen> {
                   borderRadius: BorderRadius.circular(14),
                 ),
               ),
-              child: Text(isEditing ? 'Simpan Perubahan' : 'Simpan Jurnal'),
+              child: Text(isEditing ? 'Simpan Perubahan' : 'Simpan Mood'),
             ),
           ],
         ),
